@@ -13,3 +13,4 @@ scripts
 .opencode/
 .tmp
 .tmp/
+^/justfile

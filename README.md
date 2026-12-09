@@ -110,6 +110,96 @@ The `safe-stow.sh` script auto-backs up conflicting files:
 stow -D .
 ```
 
+## Dotfiles Commands
+
+The commands are recipes in the [`justfile`](justfile), run with
+[just](https://just.systems). The `dots` function (in `.zshrc`) runs that
+justfile from the current folder, so it works anywhere. Tab completes the
+command names.
+
+```bash
+dots                                  # list the commands with descriptions
+dots sync-air-commit-prompt --help    # run a command; arguments pass through
+dots set-dot-envs .env.local          # load .env files into this shell
+```
+
+To add a command, add a recipe to the `justfile`. The comment line above it is
+what `dots` lists:
+
+```just
+# Show disk usage of the current folder
+[group('files')]
+du-here *args:
+    du -sh "$@" .
+```
+
+Small commands can live in the recipe itself. Bigger ones are Python scripts
+in `scripts/commands/`, and their recipe just calls them (see
+`sync-air-commit-prompt`).
+
+Recipes run in a separate process, so they can't change your shell (set
+variables, `cd`), and just has no setting for that. A recipe that needs to
+writes shell code to file descriptor 3 (`>&3`), and `dots` runs that code in
+your shell when the recipe ends. `set-dot-envs` works this way: its script,
+`scripts/commands/set-dot-envs.sh`, prints the code and its recipe sends it to
+`>&3`. Such recipes only work through `dots`.
+
+### Writing a Python Command
+
+Python commands use [Typer](https://typer.tiangolo.com) for arguments and
+`--help`, and run with `uv run --script`, which installs the packages listed in
+the `# /// script` block. Start from this skeleton, saved as
+`scripts/commands/<name>.py`:
+
+```python
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["typer>=0.29"]
+# ///
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+app = typer.Typer(add_completion=False, context_settings={"help_option_names": ["-h", "--help"]})
+
+
+@app.command()
+def main(
+    name: Annotated[str, typer.Argument(help="Who to greet.")],
+    loud: Annotated[bool, typer.Option("--loud", help="Shout.")] = False,
+) -> None:
+    """What the command does. This docstring is the --help text."""
+    typer.echo(f"Hello {name}" + ("!" if loud else "."))
+
+
+if __name__ == "__main__":
+    app(prog_name="dots " + Path(__file__).stem)
+```
+
+Then add its recipe to the `justfile`:
+
+```just
+# What the command does, in one line
+<name> *args:
+    uv run --script "{{commands}}/<name>.py" "$@"
+```
+
+With one `@app.command()` the command takes its arguments directly. If you
+add a second one, each becomes a subcommand (`dots <name> <subcommand>`), so
+existing calls change. `sync-air-commit-prompt.py` is a full example. The
+first run on a new machine needs internet access, so uv can download Typer.
+
+### JetBrains Air Commit Prompt
+
+The Air commit-message prompt lives in `.config/air/commit-prompt.md`. JetBrains
+saves it separately in each project, so `dots sync-air-commit-prompt` copies
+it into the projects you name (a project, or a folder of projects). With
+`--with-defaults` it also updates each IDE's defaults for new projects. Close
+the IDEs before `--apply`, or they write their in-memory settings back over the
+files.
+
 ## Tmux Quick Reference
 
 | Key | Action |

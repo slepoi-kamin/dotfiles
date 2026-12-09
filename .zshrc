@@ -99,16 +99,12 @@ alias c='clear'
 source <(fzf --zsh 2>/dev/null) || true
 eval "$(zoxide init --cmd cd zsh 2>/dev/null)" 2>/dev/null || true
 
-# Users scripts
-# Define ZSH_CUSTOM relative to .zshrc location
-ZSH_SCRIPTS=${${(%):-%N}:A:h}/scripts/zsh
-
-# Source all .zsh files in the main directory
-if [[ -d $ZSH_SCRIPTS ]]; then
-  setopt local_options null_glob
-  for file in $ZSH_SCRIPTS/*.zsh; do
-    [[ -f "$file" ]] && source "$file"
-  done
+# Dotfiles commands (see justfile). Whatever a recipe writes to >&3 runs in this shell.
+DOTFILES_DIR=${${(%):-%N}:A:h}
+if [[ -f $DOTFILES_DIR/justfile ]]; then
+  dots() { local code; code=$(just --justfile "$DOTFILES_DIR/justfile" --working-directory . "$@" 3>&1 1>&4) && eval "$code" } 4>&1
+  _dots() { JUST_JUSTFILE=$DOTFILES_DIR/justfile _just "$@" }
+  compdef _dots dots
 fi
 
 
@@ -126,10 +122,24 @@ export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
 # micro
 export "MICRO_TRUECOLOR=1"
 
+# kubectl KUBE_EDITOR
+for editor in micro nano; do
+  if command -v "$editor" >/dev/null 2>&1; then
+    export KUBE_EDITOR="$editor"
+    break
+  fi
+done
+
 # LM Studio CLI (lms)
-if [[ -f "$HOME/.lmstudio/bin" ]] then
+if [[ -d "$HOME/.lmstudio/bin" ]] then
   export PATH="$PATH:$HOME/.lmstudio/bin"
 fi
 # End of LM Studio CLI section
 
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+
+#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!
+if [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]]; then
+  export SDKMAN_DIR="$HOME/.sdkman"
+  source "$SDKMAN_DIR/bin/sdkman-init.sh"
+fi
