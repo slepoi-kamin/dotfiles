@@ -12,6 +12,8 @@ Staged diff:
 
 <body>
 
+<footer>
+
 Return ONLY the commit message. No explanations, no markdown code fences, no quotes.
 
 ## 1. Type
@@ -63,6 +65,7 @@ Step C: if the changes span unrelated areas and no single scope is accurate, OMI
 
 - `BREAKING CHANGE: <description>` when applicable.
 - Don't invent issue references. The ticket is already in the scope.
+- NEVER add `Co-authored-by:`, `Generated-by:`, "Generated with ..." or any other line that credits an AI, agent or tool (Claude, Junie, Air, Copilot or any other), anywhere in the message. The author is the person committing.
 
 ## Examples
 
