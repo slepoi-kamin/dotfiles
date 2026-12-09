@@ -10,10 +10,11 @@ commands := justfile_directory() / "scripts/commands"
 list:
     just --justfile "{{justfile()}}" --list
 
-# Copy the JetBrains Air commit prompt into all projects and IDE defaults
+# JetBrains Air commit prompts: list them, or sync one into projects
 [group('jetbrains')]
-sync-air-commit-prompt *args:
-    uv run --script "{{commands}}/sync-air-commit-prompt.py" "$@"
+[no-exit-message]
+air-commit-prompt *args:
+    uv run --script "{{commands}}/air-commit-prompt.py" "$@"
 
 # Load .env files into your shell (default: every .env* in this folder)
 [group('shell')]

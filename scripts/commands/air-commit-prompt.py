@@ -20,7 +20,8 @@ app = typer.Typer(
     rich_markup_mode="markdown",
 )
 
-DEFAULT_PROMPT = "~/.config/air/commit-prompt.md"
+PROMPTS_DIR = Path("~/.config/air/commit-prompts").expanduser()
+DEFAULT_PROMPT = "default"
 COMPONENT = "AgentCommitMessageProject"
 COMPONENT_RE = re.compile(
     r'[ \t]*<component name="%s"><!\[CDATA\[(.*?)\]\]></component>\n?' % COMPONENT, re.S
@@ -53,6 +54,15 @@ def report(status, path, note=""):
 def fail(message):
     typer.secho("error: " + message, fg="red", err=True)
     raise typer.Exit(1)
+
+
+def load_prompts():
+    """The prompt library as {name: text}."""
+    prompts = {f.stem: f.read_text(encoding="utf-8").rstrip("\n")
+               for f in sorted(PROMPTS_DIR.glob("*.md"))}
+    if not prompts:
+        fail("no prompts in %s. Add one as <name>.md." % short(PROMPTS_DIR))
+    return prompts
 
 
 def ide_config_dirs():
@@ -124,7 +134,7 @@ def vcs_files(project):
     return [os.path.join(d, "vcs.xml") for d in rider or [os.path.join(project, ".idea")]]
 
 
-def sync(targets, prompt, apply):
+def sync_files(targets, prompt, apply, names):
     """Set the prompt in each (path, empty_xml) target. Returns (changed, failed)."""
     changed = failed = 0
     for path, empty in targets:
@@ -138,7 +148,14 @@ def sync(targets, prompt, apply):
         if new == old:
             report("ok", path)
             continue
-        report("write" if apply else "would", path, "" if exists else " (new file)")
+        replaced = current_prompt(old)
+        if not exists:
+            note = " (new file)"
+        elif replaced is not None:
+            note = " (replaces %s)" % names.get(replaced, "a custom prompt")
+        else:
+            note = ""
+        report("write" if apply else "would", path, note)
         if apply:
             try:
                 if exists:
@@ -153,19 +170,29 @@ def sync(targets, prompt, apply):
     return changed, failed
 
 
+def current_settings(text):
+    """The Air component in text, and its JSON settings: (match or None, dict)."""
+    cur = COMPONENT_RE.search(text)
+    try:
+        data = json.loads(cur.group(1)) if cur else {}
+    except ValueError:
+        data = {}
+    return cur, data if isinstance(data, dict) else {}
+
+
+def current_prompt(text):
+    """The custom prompt set in text, or None."""
+    _, data = current_settings(text)
+    if data.get("mode") == "CUSTOM":
+        return str(data.get("instruction", "")).rstrip("\n")
+    return None
+
+
 def updated(text, prompt):
     """Return text with the Air component set to prompt (text itself if already set)."""
-    data = {}
-    cur = COMPONENT_RE.search(text)
-    if cur:
-        try:
-            data = json.loads(cur.group(1))
-        except ValueError:
-            pass
-        if not isinstance(data, dict):
-            data = {}
-        if data.get("mode") == "CUSTOM" and str(data.get("instruction", "")).rstrip("\n") == prompt:
-            return text
+    if current_prompt(text) == prompt:
+        return text
+    cur, data = current_settings(text)
     data.update(mode="CUSTOM", instruction=prompt)
     # "]]>" would end the CDATA section, so escape ">" as a JSON unicode escape.
     body = json.dumps(data, indent=2, ensure_ascii=False).replace("]]>", "]]\\u003e")
@@ -179,12 +206,34 @@ def updated(text, prompt):
     return head + block + text[m.end():]
 
 
+@app.callback(invoke_without_command=True)
+def overview(ctx: typer.Context) -> None:
+    """JetBrains Air commit-message prompts.
+
+    The library is `~/.config/air/commit-prompts/`, one `<name>.md` file per
+    prompt. `list` shows them, `sync` copies one into projects.
+    """
+    if ctx.invoked_subcommand is None:
+        typer.echo(ctx.get_help())
+
+
+@app.command("list")
+def list_prompts() -> None:
+    """Show the prompts in the library."""
+    typer.echo("Prompts in %s:" % short(PROMPTS_DIR))
+    for name in load_prompts():
+        typer.echo("  %s%s" % (name, "  (default)" if name == DEFAULT_PROMPT else ""))
+
+
 @app.command()
-def main(
+def sync(
     dirs: Annotated[
         list[Path],
         typer.Argument(metavar="DIR", help="A project, or a folder of projects. At least one."),
     ],
+    prompt_name: Annotated[
+        str, typer.Option("--prompt", "-p", metavar="NAME", help="The prompt to copy. See `list`.")
+    ] = DEFAULT_PROMPT,
     apply: Annotated[
         bool, typer.Option("--apply", help="Write the files. Without it, only show what would change.")
     ] = False,
@@ -196,15 +245,12 @@ def main(
         typer.Option("--with-defaults",
                      help="Also update each IDE's defaults for projects opened for the first time."),
     ] = False,
-    prompt_file: Annotated[
-        Path, typer.Option("--prompt", envvar="AIR_COMMIT_PROMPT", help="The prompt file.")
-    ] = Path(DEFAULT_PROMPT),
 ) -> None:
-    """Copy one JetBrains Air commit-message prompt into JetBrains projects.
+    """Copy a prompt from the library into JetBrains projects.
 
     Air saves the setting *AI → Air → Commit Message → Prompt for generation*
     separately in each project, in `.idea/vcs.xml`. This command writes the
-    same prompt into:
+    prompt chosen with `--prompt` into:
 
     * every project in DIR. A DIR is one project (it has `.idea/`) or a folder
       of projects.
@@ -216,13 +262,15 @@ def main(
     a JetBrains IDE is open, because the IDE would write its own settings back
     over the files.
     """
-    prompt_path = prompt_file.expanduser()
-    try:
-        prompt = prompt_path.read_text(encoding="utf-8").rstrip("\n")
-    except OSError as e:
-        fail("cannot read the prompt file: %s" % e)
+    prompts = load_prompts()
+    name = prompt_name.removesuffix(".md")
+    if name not in prompts:
+        fail("no prompt named %r. Prompts: %s" % (name, ", ".join(prompts)))
+    prompt = prompts[name]
+    prompt_path = PROMPTS_DIR / (name + ".md")
     if not prompt.strip():
-        fail("the prompt file is empty: %s" % short(prompt_path))
+        fail("the prompt is empty: %s" % short(prompt_path))
+    names = {text: n for n, text in prompts.items()}
 
     ide_dirs = ide_config_dirs()
     busy = running_ides(ide_dirs)
@@ -230,20 +278,20 @@ def main(
         fail("close these IDEs first, or they will write over the changes:\n  %s\n"
              "If none of them is really open, use --force." % "\n  ".join(busy))
 
-    typer.echo("prompt %s" % short(prompt_path.absolute()))
+    typer.echo("prompt %s (%s)" % (name, short(prompt_path)))
 
     typer.echo("\nProjects:")
     projects = find_projects(dirs)
-    changed, failed = sync(
-        [(f, EMPTY_VCS_XML) for p in projects for f in vcs_files(p)], prompt, apply
+    changed, failed = sync_files(
+        [(f, EMPTY_VCS_XML) for p in projects for f in vcs_files(p)], prompt, apply, names
     )
 
     if with_defaults:
         typer.echo("\nIDE defaults, used by projects opened for the first time:")
-        more_changed, more_failed = sync(
+        more_changed, more_failed = sync_files(
             [(os.path.join(d, "options", "project.default.xml"), EMPTY_DEFAULTS_XML)
              for d in ide_dirs],
-            prompt, apply,
+            prompt, apply, names,
         )
         changed += more_changed
         failed += more_failed

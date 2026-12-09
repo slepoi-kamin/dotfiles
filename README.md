@@ -119,7 +119,7 @@ command names.
 
 ```bash
 dots                                  # list the commands with descriptions
-dots sync-air-commit-prompt --help    # run a command; arguments pass through
+dots air-commit-prompt --help         # run a command; arguments pass through
 dots set-dot-envs .env.local          # load .env files into this shell
 ```
 
@@ -135,7 +135,7 @@ du-here *args:
 
 Small commands can live in the recipe itself. Bigger ones are Python scripts
 in `scripts/commands/`, and their recipe just calls them (see
-`sync-air-commit-prompt`).
+`air-commit-prompt`).
 
 Recipes run in a separate process, so they can't change your shell (set
 variables, `cd`), and just has no setting for that. A recipe that needs to
@@ -188,17 +188,26 @@ Then add its recipe to the `justfile`:
 
 With one `@app.command()` the command takes its arguments directly. If you
 add a second one, each becomes a subcommand (`dots <name> <subcommand>`), so
-existing calls change. `sync-air-commit-prompt.py` is a full example. The
+existing calls change. `air-commit-prompt.py` is a full example with two. The
 first run on a new machine needs internet access, so uv can download Typer.
 
 ### JetBrains Air Commit Prompt
 
-The Air commit-message prompt lives in `.config/air/commit-prompt.md`. JetBrains
-saves it separately in each project, so `dots sync-air-commit-prompt` copies
-it into the projects you name (a project, or a folder of projects). With
-`--with-defaults` it also updates each IDE's defaults for new projects. Close
-the IDEs before `--apply`, or they write their in-memory settings back over the
-files.
+Air commit-message prompts live in `.config/air/commit-prompts/`, one
+`<name>.md` file per prompt. `default.md` is used unless you pick another; to
+add one, add a file. JetBrains saves the prompt separately in each project, so
+`dots air-commit-prompt sync` copies one into the projects you name (a project,
+or a folder of projects):
+
+```bash
+dots air-commit-prompt list                                   # show the prompts
+dots air-commit-prompt sync ~/IdeaProjects                    # dry run, default prompt
+dots air-commit-prompt sync --prompt anaqua ~/work --apply    # write the anaqua prompt
+```
+
+The dry run shows which prompt each file has now. With `--with-defaults` it
+also updates each IDE's defaults for new projects. Close the IDEs before
+`--apply`, or they write their in-memory settings back over the files.
 
 ## Tmux Quick Reference
 
